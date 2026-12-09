@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import sys, os, json, datetime, subprocess, tempfile, time, re, select, shutil, signal, threading, fcntl
+import sys, os, json, datetime, math, subprocess, tempfile, time, re, select, shutil, signal, threading, fcntl
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -7,14 +7,15 @@ from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QLabel, QSystemTrayIcon, QMenu, QCheckBox, QFrame, QMessageBox,
     QKeySequenceEdit, QScrollArea, QSizePolicy, QBoxLayout,
+    QGraphicsScene, QGraphicsPixmapItem, QGraphicsBlurEffect,
 )
 from PyQt6.QtCore import (
-    Qt, QRect, QRectF, QPoint, QPointF, QTimer, QObject, QThread, QProcess, pyqtSignal, QUrl,
+    Qt, QRect, QRectF, QPoint, QPointF, QSize, QTimer, QObject, QThread, QProcess, pyqtSignal, QUrl,
     QPropertyAnimation, QEasingCurve, pyqtProperty,
 )
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtGui import (
-    QPixmap, QImage, QPainter, QColor, QIcon, QCursor,
+    QPixmap, QImage, QPainter, QPainterPath, QPolygonF, QColor, QIcon, QCursor,
     QGuiApplication, QFont, QPen, QBrush, QKeySequence, QDesktopServices,
     QPalette, QFontDatabase, QFontMetrics,
 )
@@ -35,6 +36,7 @@ APP_VERSION  = "1.0.0"
 APP_URL      = "https://github.com/FPP-Labs/linscreen"
 
 DEFAULT_SHORTCUT = "Print"
+DEFAULT_EDIT_SHORTCUT = "Ctrl+Print"
 _ACTIVE_PROCESS_LOCK = threading.Lock()
 _ACTIVE_PROCESS = None
 _INSTANCE_LOCK = None
@@ -247,6 +249,7 @@ class Config:
     _DEFAULTS = {
         "autostart": False,
         "shortcut": DEFAULT_SHORTCUT,
+        "edit_shortcut": DEFAULT_EDIT_SHORTCUT,
     }
     def __init__(self):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -274,6 +277,7 @@ class Config:
 # Anything LinScreen cannot parse with certainty is left untouched.
 
 SCREENSHOT_CMD = "linscreen --screenshot"
+EDIT_SCREENSHOT_CMD = "linscreen --edit-screenshot"
 _BLOCK_BEGIN = "LinScreen: begin (managed by LinScreen, edit the shortcut in its settings)"
 _BLOCK_END = "LinScreen: end"
 # Older marker style in Omarchy's bindings.lua; adopted and rewritten as the current block.
@@ -369,13 +373,19 @@ class _BindBackend:
 
     # Format-specific parts ------------------------------------------------
 
-    def render(self, mods, keysym):
-        """Config lines binding Qt modifiers + keysym to the screenshot command."""
+    def render(self, mods, keysym, cmd=SCREENSHOT_CMD):
+        """Config lines binding Qt modifiers + keysym to the given command."""
         raise NotImplementedError
 
+    def parse_action(self, line):
+        """('screenshot'|'edit', qt_mods, qt_key) if line is a LinScreen bind, else None."""
+        parsed = self.parse(line)
+        return ("screenshot", *parsed) if parsed else None
+
     def parse(self, line):
-        """(qt_mods, qt_key) if the line is exactly a LinScreen screenshot bind, else None."""
-        raise NotImplementedError
+        """(qt_mods, qt_key) if the line is a LinScreen screenshot bind, else None."""
+        parsed = self.parse_action(line)
+        return (parsed[1], parsed[2]) if parsed and parsed[0] == "screenshot" else None
 
     def unbind_line(self, mods, keysym):
         """The companion 'unbind' line LinScreen writes before its bind, if any."""
@@ -395,10 +405,16 @@ class _BindBackend:
 
     # Shared logic ----------------------------------------------------------
 
-    def snippet(self, shortcut):
-        mods, key = _split_qt(shortcut)
-        keysym = _keysym(key) if key else None
-        return "\n".join(self.render(mods, keysym)) if keysym else ""
+    def snippet(self, shortcut, edit_shortcut=None):
+        lines = []
+        for s, cmd in ((shortcut, SCREENSHOT_CMD), (edit_shortcut, EDIT_SCREENSHOT_CMD)):
+            if not s:
+                continue
+            mods, key = _split_qt(s)
+            keysym = _keysym(key) if key else None
+            if keysym:
+                lines.extend(self.render(mods, keysym, cmd))
+        return "\n".join(lines)
 
     def _read(self):
         try:
@@ -406,17 +422,22 @@ class _BindBackend:
         except FileNotFoundError:
             return ""
 
-    def find(self):
-        """Qt shortcut currently bound to the screenshot command, or None."""
+    def find_all(self):
+        """{'screenshot': str|None, 'edit': str|None} currently bound in config."""
+        found = {"screenshot": None, "edit": None}
         try:
             text = self._read()
         except Exception:
-            return None
+            return found
         for line in text.splitlines():
-            parsed = self.parse(line)
-            if parsed:
-                return _join_qt(*parsed)
-        return None
+            parsed = self.parse_action(line)
+            if parsed and found[parsed[0]] is None:
+                found[parsed[0]] = _join_qt(parsed[1], parsed[2])
+        return found
+
+    def find(self):
+        """Qt shortcut currently bound to the screenshot command, or None."""
+        return self.find_all()["screenshot"]
 
     def _strip_own(self, text):
         """Remove LinScreen's blocks and adopted bind lines. Raises ValueError on broken markers."""
@@ -442,18 +463,21 @@ class _BindBackend:
 
         kept = []
         for line in out:
-            parsed = self.parse(line)
+            parsed = self.parse_action(line)
             if not parsed:
                 kept.append(line)
                 continue
-            mods, key = parsed
+            _, mods, key = parsed
             unbind = self.unbind_line(mods, _keysym(key))
             if unbind and kept and _norm(kept[-1]) == _norm(unbind):
                 kept.pop()
         return "\n".join(kept)
 
-    def _render_block(self, mods, keysym, indent=""):
-        lines = [f"{self.comment} {_BLOCK_BEGIN}", *self.render(mods, keysym), f"{self.comment} {_BLOCK_END}"]
+    def _render_block(self, entries, indent=""):
+        body = []
+        for mods, keysym, cmd in entries:
+            body.extend(self.render(mods, keysym, cmd))
+        lines = [f"{self.comment} {_BLOCK_BEGIN}", *body, f"{self.comment} {_BLOCK_END}"]
         return "\n".join(indent + l for l in lines)
 
     def _validate(self, target, text):
@@ -496,30 +520,48 @@ class _BindBackend:
             shutil.copymode(target, tmp)
         os.replace(tmp, target)
 
-    def apply(self, shortcut):
-        """Write the bind for `shortcut`. Returns (ok, message)."""
+    @staticmethod
+    def _validate_shortcut(shortcut):
         mods, key = _split_qt(shortcut)
         if not key:
-            return False, "The shortcut is empty."
+            return None, "The shortcut is empty."
         keysym = _keysym(key)
         if not keysym:
-            return False, f"The key '{key}' cannot be written to the config. Choose another one."
+            return None, f"The key '{key}' cannot be written to the config. Choose another one."
         if not mods and not (key == "Print" or _FKEY.fullmatch(key) or keysym.startswith("XF86")):
-            return False, ("Without a modifier, only Print, F1–F24 or a media key can be used; "
-                           "otherwise the key would stop working in other apps.")
+            return None, ("Without a modifier, only Print, F1–F24 or a media key can be used; "
+                          "otherwise the key would stop working in other apps.")
+        return (mods, keysym), None
+
+    def apply(self, shortcut, edit_shortcut=None):
+        """Write the bind(s) for `shortcut` (and optional `edit_shortcut`). Returns (ok, message)."""
+        pair, err = self._validate_shortcut(shortcut)
+        if err:
+            return False, err
+        entries = [(pair[0], pair[1], SCREENSHOT_CMD)]
+
+        if edit_shortcut is not None:
+            epair, err = self._validate_shortcut(edit_shortcut)
+            if err:
+                return False, err
+            if QKeySequence(shortcut) == QKeySequence(edit_shortcut):
+                return False, "Both shortcuts cannot be the same."
+            entries.append((epair[0], epair[1], EDIT_SCREENSHOT_CMD))
+
         target = self.path.resolve()
         try:
             original = self._read()
         except Exception as exc:
             return False, f"Could not read {self.display_path}: {exc}"
-        clash = self.conflict(original, mods, keysym)
-        if clash:
-            return False, f"The shortcut is already taken in {self.display_path}: {clash}"
+        for mods, keysym, _cmd in entries:
+            clash = self.conflict(original, mods, keysym)
+            if clash:
+                return False, f"The shortcut is already taken in {self.display_path}: {clash}"
         try:
             stripped = self._strip_own(original)
         except ValueError as exc:
             return False, f"Config not changed: {exc}. Fix {self.display_path} by hand."
-        updated = self.insert_block(stripped, self._render_block(mods, keysym))
+        updated = self.insert_block(stripped, self._render_block(entries))
         if updated is None:
             return False, f"Could not find a safe place for the bind in {self.display_path}."
         if updated == original:
@@ -588,27 +630,31 @@ class _HyprBackend(_BindBackend):
         return "; ".join(new) or None
 
 
+_CMD_RE = f"(?:{re.escape(SCREENSHOT_CMD)}|{re.escape(EDIT_SCREENSHOT_CMD)})"
+
+
 class _HyprLuaBackend(_HyprBackend):
     """Omarchy's Lua-based Hyprland config (bindings.lua)."""
 
     name = "Hyprland (Lua)"
     comment = "--"
     _BIND_RE = re.compile(
-        r'^\s*o\.bind\(\s*"([^"]+)"\s*,\s*(?:"[^"]*"|nil)\s*,\s*"' + re.escape(SCREENSHOT_CMD)
-        + r'"\s*(?:,\s*\{[^{}]*\})?\s*\)\s*(?:--.*)?$'
+        r'^\s*o\.bind\(\s*"([^"]+)"\s*,\s*(?:"[^"]*"|nil)\s*,\s*"(' + _CMD_RE
+        + r')"(?:\s*,\s*\{[^{}]*\})?\s*\)\s*(?:--.*)?$'
     )
 
     def _chord(self, mods, keysym):
         return " + ".join([self._MODS[m] for m in mods] + [self._hypr_key(keysym)])
 
-    def render(self, mods, keysym):
+    def render(self, mods, keysym, cmd=SCREENSHOT_CMD):
         chord = self._chord(mods, keysym)
-        return [f'hl.unbind("{chord}")', f'o.bind("{chord}", "LinScreen screenshot", "{SCREENSHOT_CMD}")']
+        desc = "LinScreen screenshot with editor" if cmd == EDIT_SCREENSHOT_CMD else "LinScreen screenshot"
+        return [f'hl.unbind("{chord}")', f'o.bind("{chord}", "{desc}", "{cmd}")']
 
     def unbind_line(self, mods, keysym):
         return f'hl.unbind("{self._chord(mods, keysym)}")'
 
-    def parse(self, line):
+    def parse_action(self, line):
         m = self._BIND_RE.match(line.rstrip("\r"))
         if not m:
             return None
@@ -616,19 +662,22 @@ class _HyprLuaBackend(_HyprBackend):
         if not parts or not all(parts):
             return None
         mods, key = _map_mods(parts[:-1], self._MODS_BACK), _qt_key(parts[-1])
-        return (mods, key) if mods is not None and key else None
+        if mods is None or not key:
+            return None
+        action = "edit" if m.group(2) == EDIT_SCREENSHOT_CMD else "screenshot"
+        return (action, mods, key)
 
 
 class _HyprConfBackend(_HyprBackend):
     name = "Hyprland"
     _BIND_RE = re.compile(
-        r"^\s*bind[a-z]*\s*=\s*([^,]*),\s*([^,]+?)\s*,\s*exec\s*,\s*" + re.escape(SCREENSHOT_CMD) + r"\s*(?:#.*)?$"
+        r"^\s*bind[a-z]*\s*=\s*([^,]*),\s*([^,]+?)\s*,\s*exec\s*,\s*(" + _CMD_RE + r")\s*(?:#.*)?$"
     )
 
-    def render(self, mods, keysym):
+    def render(self, mods, keysym, cmd=SCREENSHOT_CMD):
         hm = " ".join(self._MODS[m] for m in mods)
         key = self._hypr_key(keysym)
-        return [f"unbind = {hm}, {key}", f"bind = {hm}, {key}, exec, {SCREENSHOT_CMD}"]
+        return [f"unbind = {hm}, {key}", f"bind = {hm}, {key}, exec, {cmd}"]
 
     def unbind_line(self, mods, keysym):
         return f"unbind = {' '.join(self._MODS[m] for m in mods)}, {self._hypr_key(keysym)}"
@@ -656,12 +705,15 @@ class _HyprConfBackend(_HyprBackend):
                 return None
         return mods
 
-    def parse(self, line):
+    def parse_action(self, line):
         m = self._BIND_RE.match(line.rstrip("\r"))
         if not m:
             return None
         mods, key = self._parse_mods(m.group(1)), _qt_key(m.group(2))
-        return (mods, key) if mods is not None and key else None
+        if mods is None or not key:
+            return None
+        action = "edit" if m.group(3) == EDIT_SCREENSHOT_CMD else "screenshot"
+        return (action, mods, key)
 
 
 class _SwayBackend(_BindBackend):
@@ -671,15 +723,15 @@ class _SwayBackend(_BindBackend):
     _MODS_BACK = {"MOD4": "Meta", "SUPER": "Meta", "CONTROL": "Ctrl", "CTRL": "Ctrl",
                   "MOD1": "Alt", "ALT": "Alt", "SHIFT": "Shift"}
     _BIND_RE = re.compile(
-        r"^\s*bindsym((?:\s+--[\w-]+)*)\s+(\S+)\s+exec(?:\s+--no-startup-id)?\s+"
-        + re.escape(SCREENSHOT_CMD) + r"\s*$"
+        r"^\s*bindsym((?:\s+--[\w-]+)*)\s+(\S+)\s+exec(?:\s+--no-startup-id)?\s+("
+        + _CMD_RE + r")\s*$"
     )
 
-    def _line(self, combo):
-        return f"bindsym --no-warn {combo} exec {SCREENSHOT_CMD}"
+    def _line(self, combo, cmd=SCREENSHOT_CMD):
+        return f"bindsym --no-warn {combo} exec {cmd}"
 
-    def render(self, mods, keysym):
-        return [self._line("+".join([self._MODS[m] for m in mods] + [keysym]))]
+    def render(self, mods, keysym, cmd=SCREENSHOT_CMD):
+        return [self._line("+".join([self._MODS[m] for m in mods] + [keysym]), cmd)]
 
     def _variables(self):
         try:
@@ -688,14 +740,17 @@ class _SwayBackend(_BindBackend):
             return {}
         return dict(re.findall(r"^\s*set\s+(\$\w+)\s+(\S+)", text, re.MULTILINE))
 
-    def parse(self, line):
+    def parse_action(self, line):
         m = self._BIND_RE.match(line.rstrip("\r"))
         if not m:
             return None
         variables = self._variables()
         parts = [variables.get(p, p) for p in m.group(2).split("+")]
         mods, key = _map_mods(parts[:-1], self._MODS_BACK), _qt_key(parts[-1])
-        return (mods, key) if mods is not None and key else None
+        if mods is None or not key:
+            return None
+        action = "edit" if m.group(3) == EDIT_SCREENSHOT_CMD else "screenshot"
+        return (action, mods, key)
 
 
 class _I3Backend(_SwayBackend):
@@ -703,8 +758,8 @@ class _I3Backend(_SwayBackend):
     validate_cmd = ["i3", "-C", "-c"]
     reload_cmd = ["i3-msg", "reload"]
 
-    def _line(self, combo):
-        return f"bindsym {combo} exec --no-startup-id {SCREENSHOT_CMD}"
+    def _line(self, combo, cmd=SCREENSHOT_CMD):
+        return f"bindsym {combo} exec --no-startup-id {cmd}"
 
 
 class _NiriBackend(_BindBackend):
@@ -715,8 +770,10 @@ class _NiriBackend(_BindBackend):
     _MODS_BACK = {"SUPER": "Meta", "MOD": "Meta", "WIN": "Meta", "CTRL": "Ctrl",
                   "CONTROL": "Ctrl", "ALT": "Alt", "SHIFT": "Shift"}
     _BIND_RE = re.compile(
-        r'^\s*([\w+]+)[^{\n]*\{\s*(?:spawn\s+"linscreen"\s+"--screenshot"|spawn-sh\s+"'
-        + re.escape(SCREENSHOT_CMD) + r'")\s*;\s*\}\s*(?://.*)?$'
+        r'^\s*([\w+]+)[^{\n]*\{\s*(?:'
+        r'spawn\s+"linscreen"\s+"--(screenshot|edit-screenshot)"'
+        r'|spawn-sh\s+"linscreen --(screenshot|edit-screenshot)"'
+        r')\s*;\s*\}\s*(?://.*)?$'
     )
     _ANY_BIND_RE = re.compile(r"^\s*([\w+]+)[^{\n]*\{")
     _ALIASES = {"mod": "super", "win": "super", "control": "ctrl"}
@@ -725,17 +782,22 @@ class _NiriBackend(_BindBackend):
     def _niri_key(keysym):
         return keysym.upper() if len(keysym) == 1 else keysym
 
-    def render(self, mods, keysym):
+    def render(self, mods, keysym, cmd=SCREENSHOT_CMD):
         combo = "+".join([self._MODS[m] for m in mods] + [self._niri_key(keysym)])
-        return [f'{combo} {{ spawn "linscreen" "--screenshot"; }}']
+        flag = "--edit-screenshot" if cmd == EDIT_SCREENSHOT_CMD else "--screenshot"
+        return [f'{combo} {{ spawn "linscreen" "{flag}"; }}']
 
-    def parse(self, line):
+    def parse_action(self, line):
         m = self._BIND_RE.match(line.rstrip("\r"))
         if not m:
             return None
         parts = m.group(1).split("+")
         mods, key = _map_mods(parts[:-1], self._MODS_BACK), _qt_key(parts[-1])
-        return (mods, key) if mods is not None and key else None
+        if mods is None or not key:
+            return None
+        flag = m.group(2) or m.group(3)
+        action = "edit" if flag == "edit-screenshot" else "screenshot"
+        return (action, mods, key)
 
     @staticmethod
     def _binds_section(text):
@@ -759,7 +821,7 @@ class _NiriBackend(_BindBackend):
         section = self._binds_section(text)
         for line in (text[section[0]:section[1]] if section else "").splitlines():
             m = self._ANY_BIND_RE.match(line)
-            if m and not self.parse(line) and {norm(p) for p in m.group(1).split("+")} == wanted:
+            if m and not self.parse_action(line) and {norm(p) for p in m.group(1).split("+")} == wanted:
                 return line.strip()
         return None
 
@@ -775,8 +837,8 @@ class _NiriBackend(_BindBackend):
             return None   # one-line `binds { ... }`: don't guess
         return text[:newline + 1] + block + "\n" + text[newline + 1:]
 
-    def _render_block(self, mods, keysym, indent="    "):
-        return super()._render_block(mods, keysym, indent)
+    def _render_block(self, entries, indent="    "):
+        return super()._render_block(entries, indent)
 
 
 def bind_backend():
@@ -1412,6 +1474,567 @@ class ScreenshotOverlay(QWidget):
             self.close()
 
 
+def _editor_icon(name, color, size=18):
+    px = QPixmap(size, size)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(color, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    s = size / 24.0
+    p.scale(s, s)
+    if name == "blur":
+        p.drawEllipse(QPointF(12, 12), 3.2, 3.2)
+        for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0), (-0.7, -0.7), (0.7, 0.7), (0.7, -0.7), (-0.7, 0.7)):
+            p.drawLine(QPointF(12 + dx * 6.0, 12 + dy * 6.0), QPointF(12 + dx * 8.6, 12 + dy * 8.6))
+    elif name == "pen":
+        path = QPainterPath()
+        path.moveTo(16.5, 3.5)
+        path.lineTo(20.5, 7.5)
+        path.lineTo(8.0, 20.0)
+        path.lineTo(3.5, 20.5)
+        path.lineTo(4.0, 16.0)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "highlight":
+        p.drawLine(QPointF(5, 19), QPointF(19, 5))
+        p.setPen(QPen(color, 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setOpacity(0.45)
+        p.drawLine(QPointF(6, 16), QPointF(16, 6))
+        p.setOpacity(1.0)
+    elif name == "rect":
+        p.drawRoundedRect(QRectF(4.5, 4.5, 15.0, 15.0), 2.5, 2.5)
+    elif name == "arrow":
+        p.drawLine(QPointF(5, 19), QPointF(19, 5))
+        p.drawPolyline(QPolygonF([QPointF(10, 5), QPointF(19, 5), QPointF(19, 14)]))
+    elif name == "undo":
+        p.drawPolyline(QPolygonF([QPointF(9, 14), QPointF(4, 9), QPointF(9, 4)]))
+        path = QPainterPath()
+        path.moveTo(4.5, 9)
+        path.lineTo(14.5, 9)
+        path.arcTo(QRectF(9, 9, 11, 11), 90, -180)
+        path.lineTo(11, 20)
+        p.drawPath(path)
+    elif name == "close":
+        p.drawLine(QPointF(6, 6), QPointF(18, 18))
+        p.drawLine(QPointF(18, 6), QPointF(6, 18))
+    elif name == "check":
+        p.setPen(QPen(color, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.drawPolyline(QPolygonF([QPointF(4.5, 12.5), QPointF(9.5, 17.5), QPointF(19.5, 6.5)]))
+    p.end()
+    return QIcon(px)
+
+
+def _apply_blur_region(image, rect, mode, strength):
+    rect = rect.intersected(image.rect())
+    if rect.width() < 2 or rect.height() < 2:
+        return image
+    out = image.copy()
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if mode == "blackout":
+        p.fillRect(rect, QColor(8, 10, 14))
+    elif mode == "pixel":
+        block = max(4, int(strength * 0.9))
+        crop = image.copy(rect)
+        sw = max(1, rect.width() // block)
+        sh = max(1, rect.height() // block)
+        small = crop.scaled(sw, sh, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        mosaic = small.scaled(rect.size(), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+        p.drawImage(rect.topLeft(), mosaic)
+    else:
+        pad = max(8, int(strength * 1.5))
+        crop = image.copy(rect)
+        padded = QImage(rect.width() + 2 * pad, rect.height() + 2 * pad, QImage.Format.Format_ARGB32_Premultiplied)
+        pp = QPainter(padded)
+        pp.drawImage(padded.rect(), crop)
+        pp.drawImage(pad, pad, crop)
+        pp.end()
+        scene = QGraphicsScene()
+        item = QGraphicsPixmapItem(QPixmap.fromImage(padded))
+        eff = QGraphicsBlurEffect()
+        eff.setBlurRadius(max(3.0, strength * 0.7))
+        eff.setBlurHints(QGraphicsBlurEffect.BlurHint.PerformanceHint)
+        item.setGraphicsEffect(eff)
+        scene.addItem(item)
+        blurred = QImage(padded.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        blurred.fill(Qt.GlobalColor.transparent)
+        bp = QPainter(blurred)
+        scene.render(bp, QRectF(blurred.rect()), QRectF(padded.rect()))
+        bp.end()
+        p.drawImage(rect.topLeft(), blurred, QRect(pad, pad, rect.width(), rect.height()))
+    p.end()
+    return out
+
+
+def _draw_arrow_shape(p, p1, p2, color, width):
+    dx = p2.x() - p1.x()
+    dy = p2.y() - p1.y()
+    if math.hypot(dx, dy) < 2:
+        return
+    head = 10.0 + width * 1.6
+    angle = math.atan2(dy, dx)
+    shaft_end = QPointF(p2.x() - math.cos(angle) * head * 0.65, p2.y() - math.sin(angle) * head * 0.65)
+    p.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawLine(p1, shaft_end)
+    tip = QPolygonF([
+        p2,
+        QPointF(p2.x() - head * math.cos(angle - math.pi / 6), p2.y() - head * math.sin(angle - math.pi / 6)),
+        QPointF(p2.x() - head * math.cos(angle + math.pi / 6), p2.y() - head * math.sin(angle + math.pi / 6)),
+    ])
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(color)
+    p.drawPolygon(tip)
+
+
+class ScreenshotEditor(QWidget):
+    finished = pyqtSignal(QPixmap)
+    cancelled = pyqtSignal()
+
+    _PALETTE = ("#ef4444", "#facc15", "#3b82f6", "#22c55e", "#ffffff")
+    _TOOLS = (
+        ("blur", "Blur / Redact (B)"),
+        ("pen", "Draw (P)"),
+        ("highlight", "Highlight (H)"),
+        ("rect", "Frame (R)"),
+        ("arrow", "Arrow (A)"),
+    )
+    _BLUR_MODES = (
+        ("gaussian", "Blur"),
+        ("pixel", "Pixels"),
+        ("blackout", "Block"),
+    )
+
+    def __init__(self, pixmap, screen=None):
+        super().__init__()
+        self._screen = screen or QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        self._dpr = pixmap.devicePixelRatio() or 1.0
+        self._image = pixmap.toImage().convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        self._image.setDevicePixelRatio(1.0)
+        self._preview = None
+        self._history = [self._image.copy()]
+
+        self._tool = "blur"
+        self._blur_mode = "gaussian"
+        self._blur_strength = 14
+        self._stroke_width = 4
+        self._color_idx = 0
+
+        self._drawing = False
+        self._start_pt = QPointF()
+        self._end_pt = QPointF()
+        self._path = None
+
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMouseTracking(True)
+        self.setCursor(QCursor(Qt.CursorShape.CrossCursor))
+
+        self._build_hud()
+        if self._screen:
+            self.setGeometry(self._screen.geometry())
+            self.create()
+            if self.windowHandle():
+                self.windowHandle().setScreen(self._screen)
+
+    def _build_hud(self):
+        self.setStyleSheet("""
+            QFrame#editorDock, QFrame#blurSwitch {
+                background: rgba(15, 17, 22, 224);
+                border: 1px solid rgba(255, 255, 255, 28);
+                border-radius: 21px;
+            }
+            QFrame#blurSwitch {
+                border-radius: 15px;
+            }
+            QFrame#dockSep {
+                background: rgba(255, 255, 255, 34);
+                border: none;
+            }
+            QPushButton#toolBtn {
+                background: transparent;
+                border: none;
+                border-radius: 16px;
+                padding: 0px;
+            }
+            QPushButton#toolBtn:hover {
+                background: rgba(255, 255, 255, 24);
+            }
+            QPushButton#toolBtn:checked {
+                background: #3b82f6;
+            }
+            QPushButton#blurModeBtn {
+                background: transparent;
+                border: none;
+                border-radius: 11px;
+                color: rgba(255, 255, 255, 165);
+                font-size: 12px;
+                padding: 4px 10px;
+            }
+            QPushButton#blurModeBtn:hover {
+                color: #ffffff;
+            }
+            QPushButton#blurModeBtn:checked {
+                background: rgba(255, 255, 255, 38);
+                color: #ffffff;
+                font-weight: 600;
+            }
+            QPushButton#doneBtn {
+                background: #3b82f6;
+                border: none;
+                border-radius: 16px;
+                color: #ffffff;
+                font-size: 12px;
+                font-weight: 600;
+                padding: 0px 14px;
+            }
+            QPushButton#doneBtn:hover {
+                background: #60a5fa;
+            }
+            QLabel#editorToast {
+                background: rgba(15, 17, 22, 224);
+                border: 1px solid rgba(255, 255, 255, 28);
+                border-radius: 14px;
+                color: rgba(255, 255, 255, 235);
+                font-size: 12px;
+                font-weight: 600;
+                padding: 5px 14px;
+            }
+        """)
+
+        # Micro-switch for blur subtype (hidden when another tool is active)
+        self._blur_switch = QFrame(self)
+        self._blur_switch.setObjectName("blurSwitch")
+        self._blur_switch.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
+        bs_lay = QHBoxLayout(self._blur_switch)
+        bs_lay.setContentsMargins(4, 4, 4, 4)
+        bs_lay.setSpacing(2)
+        self._blur_btns = {}
+        for mode_id, label in self._BLUR_MODES:
+            btn = QPushButton(label)
+            btn.setObjectName("blurModeBtn")
+            btn.setCheckable(True)
+            btn.setChecked(mode_id == self._blur_mode)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.clicked.connect(lambda _c, m=mode_id: self._set_blur_mode(m))
+            bs_lay.addWidget(btn)
+            self._blur_btns[mode_id] = btn
+        self._blur_switch.adjustSize()
+
+        # Single minimalist bottom dock
+        self._dock = QFrame(self)
+        self._dock.setObjectName("editorDock")
+        self._dock.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
+        lay = QHBoxLayout(self._dock)
+        lay.setContentsMargins(6, 5, 6, 5)
+        lay.setSpacing(3)
+
+        self._tool_btns = {}
+        for tool_id, tip in self._TOOLS:
+            btn = QPushButton()
+            btn.setObjectName("toolBtn")
+            btn.setCheckable(True)
+            btn.setChecked(tool_id == self._tool)
+            btn.setFixedSize(32, 32)
+            btn.setIcon(_editor_icon(tool_id, QColor("#ffffff")))
+            btn.setIconSize(QSize(17, 17))
+            btn.setToolTip(tip)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.clicked.connect(lambda _c, t=tool_id: self._set_tool(t))
+            lay.addWidget(btn)
+            self._tool_btns[tool_id] = btn
+
+        lay.addWidget(self._dock_sep())
+
+        self._color_btn = QPushButton()
+        self._color_btn.setObjectName("toolBtn")
+        self._color_btn.setFixedSize(32, 32)
+        self._color_btn.setToolTip("Cycle color (1-5)")
+        self._color_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._color_btn.clicked.connect(self._cycle_color)
+        self._update_color_icon()
+        lay.addWidget(self._color_btn)
+
+        undo_btn = QPushButton()
+        undo_btn.setObjectName("toolBtn")
+        undo_btn.setFixedSize(32, 32)
+        undo_btn.setIcon(_editor_icon("undo", QColor(255, 255, 255, 210)))
+        undo_btn.setIconSize(QSize(16, 16))
+        undo_btn.setToolTip("Undo (Ctrl+Z)")
+        undo_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        undo_btn.clicked.connect(self._undo)
+        lay.addWidget(undo_btn)
+
+        lay.addWidget(self._dock_sep())
+
+        cancel_btn = QPushButton()
+        cancel_btn.setObjectName("toolBtn")
+        cancel_btn.setFixedSize(32, 32)
+        cancel_btn.setIcon(_editor_icon("close", QColor(255, 255, 255, 180)))
+        cancel_btn.setIconSize(QSize(16, 16))
+        cancel_btn.setToolTip("Cancel (Esc)")
+        cancel_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        cancel_btn.clicked.connect(self._cancel)
+        lay.addWidget(cancel_btn)
+
+        done_btn = QPushButton("Done")
+        done_btn.setObjectName("doneBtn")
+        done_btn.setFixedHeight(32)
+        done_btn.setIcon(_editor_icon("check", QColor("#ffffff"), 15))
+        done_btn.setIconSize(QSize(14, 14))
+        done_btn.setToolTip("Copy & save (Enter)")
+        done_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        done_btn.clicked.connect(self._finish)
+        lay.addWidget(done_btn)
+
+        self._dock.adjustSize()
+
+        # Ephemeral top toast for wheel adjustments
+        self._toast = QLabel(self)
+        self._toast.setObjectName("editorToast")
+        self._toast.hide()
+        self._toast_timer = QTimer(self)
+        self._toast_timer.setSingleShot(True)
+        self._toast_timer.timeout.connect(self._toast.hide)
+
+    def _dock_sep(self):
+        sep = QFrame()
+        sep.setObjectName("dockSep")
+        sep.setFixedSize(1, 18)
+        return sep
+
+    def _update_color_icon(self):
+        px = QPixmap(18, 18)
+        px.fill(Qt.GlobalColor.transparent)
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(255, 255, 255, 130), 1.5))
+        p.setBrush(QColor(self._PALETTE[self._color_idx]))
+        p.drawEllipse(QPointF(9, 9), 6.5, 6.5)
+        p.end()
+        self._color_btn.setIcon(QIcon(px))
+        self._color_btn.setIconSize(QSize(18, 18))
+
+    def _show_toast(self, text):
+        self._toast.setText(text)
+        self._toast.adjustSize()
+        self._toast.move((self.width() - self._toast.width()) // 2, 18)
+        self._toast.show()
+        self._toast.raise_()
+        self._toast_timer.start(1000)
+
+    def _layout_hud(self):
+        self._dock.adjustSize()
+        dx = (self.width() - self._dock.width()) // 2
+        dy = self.height() - self._dock.height() - 18
+        self._dock.move(dx, dy)
+        self._blur_switch.adjustSize()
+        bx = (self.width() - self._blur_switch.width()) // 2
+        by = dy - self._blur_switch.height() - 8
+        self._blur_switch.move(bx, by)
+        self._blur_switch.setVisible(self._tool == "blur")
+        if self._toast.isVisible():
+            self._toast.move((self.width() - self._toast.width()) // 2, 18)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._layout_hud()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._layout_hud()
+        QTimer.singleShot(0, lambda: (self.activateWindow(), self.setFocus()))
+
+    def _set_tool(self, tool_id):
+        self._tool = tool_id
+        for k, btn in self._tool_btns.items():
+            btn.setChecked(k == tool_id)
+        self._blur_switch.setVisible(tool_id == "blur")
+        self._layout_hud()
+
+    def _set_blur_mode(self, mode_id):
+        self._blur_mode = mode_id
+        for k, btn in self._blur_btns.items():
+            btn.setChecked(k == mode_id)
+
+    def _cycle_color(self):
+        self._color_idx = (self._color_idx + 1) % len(self._PALETTE)
+        self._update_color_icon()
+
+    def _canvas_rect(self):
+        pad_x = 32
+        pad_top = 28
+        pad_bottom = 104
+        avail_w = max(64, self.width() - 2 * pad_x)
+        avail_h = max(64, self.height() - pad_top - pad_bottom)
+        iw, ih = self._image.width(), self._image.height()
+        if iw <= avail_w and ih <= avail_h:
+            w, h = iw, ih
+        else:
+            scale = min(avail_w / iw, avail_h / ih)
+            w, h = max(1, int(round(iw * scale))), max(1, int(round(ih * scale)))
+        x = (self.width() - w) // 2
+        y = pad_top + (avail_h - h) // 2
+        return QRectF(x, y, w, h)
+
+    def _to_image_pos(self, pos):
+        cr = self._canvas_rect()
+        nx = max(0.0, min(1.0, (pos.x() - cr.left()) / max(1.0, cr.width())))
+        ny = max(0.0, min(1.0, (pos.y() - cr.top()) / max(1.0, cr.height())))
+        return QPointF(nx * self._image.width(), ny * self._image.height())
+
+    def _image_rect(self, p1, p2):
+        return QRectF(p1, p2).normalized().toAlignedRect().intersected(self._image.rect())
+
+    def _build_preview(self):
+        color = QColor(self._PALETTE[self._color_idx])
+        if self._tool == "blur":
+            return _apply_blur_region(self._image, self._image_rect(self._start_pt, self._end_pt), self._blur_mode, self._blur_strength)
+        img = self._image.copy()
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._tool == "pen" and self._path is not None:
+            p.setPen(QPen(color, self._stroke_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(self._path)
+        elif self._tool == "highlight" and self._path is not None:
+            hc = QColor(color)
+            hc.setAlpha(95)
+            p.setPen(QPen(hc, self._stroke_width * 3.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(self._path)
+        elif self._tool == "rect":
+            r = QRectF(self._start_pt, self._end_pt).normalized()
+            p.setPen(QPen(color, self._stroke_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.MiterJoin))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(r)
+        elif self._tool == "arrow":
+            _draw_arrow_shape(p, self._start_pt, self._end_pt, color, self._stroke_width)
+        p.end()
+        return img
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.fillRect(self.rect(), QColor(8, 10, 14))
+
+        cr = self._canvas_rect()
+        img = self._preview if (self._drawing and self._preview is not None) else self._image
+        p.drawImage(cr, img, QRectF(img.rect()))
+
+        # Crisp subtle frame around the screenshot
+        p.setPen(QPen(QColor(255, 255, 255, 26), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(cr.adjusted(-0.5, -0.5, 0.5, 0.5))
+
+        # Live selection border while dragging blur area
+        if self._drawing and self._tool == "blur":
+            r = self._image_rect(self._start_pt, self._end_pt)
+            if not r.isEmpty():
+                sx = cr.width() / max(1, self._image.width())
+                sy = cr.height() / max(1, self._image.height())
+                vr = QRectF(cr.left() + r.left() * sx, cr.top() + r.top() * sy, r.width() * sx, r.height() * sy)
+                p.setPen(QPen(QColor("#3b82f6"), 1.5))
+                p.drawRect(vr)
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        cr = self._canvas_rect()
+        if not cr.contains(e.position()):
+            return
+        self._drawing = True
+        pt = self._to_image_pos(e.position())
+        self._start_pt = pt
+        self._end_pt = pt
+        if self._tool in ("pen", "highlight"):
+            self._path = QPainterPath(pt)
+        else:
+            self._path = None
+        self._preview = self._build_preview()
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        if not self._drawing:
+            return
+        pt = self._to_image_pos(e.position())
+        self._end_pt = pt
+        if self._path is not None:
+            self._path.lineTo(pt)
+        self._preview = self._build_preview()
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton or not self._drawing:
+            return
+        self._end_pt = self._to_image_pos(e.position())
+        if self._path is not None and self._end_pt == self._start_pt:
+            self._path.lineTo(self._end_pt + QPointF(0.1, 0.1))
+        self._image = self._build_preview()
+        self._history.append(self._image.copy())
+        if len(self._history) > 25:
+            self._history.pop(0)
+        self._drawing = False
+        self._preview = None
+        self._path = None
+        self.update()
+
+    def wheelEvent(self, e):
+        delta = 1 if e.angleDelta().y() > 0 else -1
+        if delta == 0:
+            return
+        if self._tool == "blur":
+            self._blur_strength = max(4, min(36, self._blur_strength + delta * 2))
+            self._show_toast(f"Strength: {self._blur_strength}")
+        else:
+            self._stroke_width = max(2, min(20, self._stroke_width + delta))
+            self._show_toast(f"Size: {self._stroke_width} px")
+
+    def _undo(self):
+        if len(self._history) > 1:
+            self._history.pop()
+            self._image = self._history[-1].copy()
+            self.update()
+
+    def _finish(self):
+        out = QImage(self._image)
+        out.setDevicePixelRatio(self._dpr)
+        self.finished.emit(QPixmap.fromImage(out))
+        self.close()
+
+    def _cancel(self):
+        self.cancelled.emit()
+        self.close()
+
+    def keyPressEvent(self, e):
+        key = e.key()
+        mods = e.modifiers()
+        if key == Qt.Key.Key_Escape:
+            self._cancel()
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._finish()
+        elif (mods & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_Z:
+            self._undo()
+        elif key == Qt.Key.Key_B:
+            self._set_tool("blur")
+        elif key == Qt.Key.Key_P:
+            self._set_tool("pen")
+        elif key == Qt.Key.Key_H:
+            self._set_tool("highlight")
+        elif key == Qt.Key.Key_R:
+            self._set_tool("rect")
+        elif key == Qt.Key.Key_A:
+            self._set_tool("arrow")
+        elif Qt.Key.Key_1 <= key <= Qt.Key.Key_5:
+            self._color_idx = key - Qt.Key.Key_1
+            self._update_color_icon()
+        else:
+            super().keyPressEvent(e)
+
+
 class SettingsWindow(QWidget):
     NARROW_WIDTH = 520
 
@@ -1503,14 +2126,14 @@ class SettingsWindow(QWidget):
         header.addLayout(self._badges)
         root.addLayout(header)
 
-        # Hero: capture action
+        # Hero: capture actions
         hero, hero_lay = self._card()
         hero_row = self._flow_row(14)
         btn = QPushButton("Take screenshot")
         btn.setObjectName("primary")
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        btn.setMinimumWidth(200)
-        btn.clicked.connect(self._app.take_screenshot)
+        btn.setMinimumWidth(180)
+        btn.clicked.connect(lambda: self._app.take_screenshot(edit=False))
         hero_row.addWidget(btn, 1)
         hint_row = QHBoxLayout()
         hint_row.setSpacing(6)
@@ -1523,25 +2146,51 @@ class SettingsWindow(QWidget):
         hint_row.addStretch()
         hero_row.addLayout(hint_row)
         hero_lay.addLayout(hero_row)
+
+        edit_hero_row = self._flow_row(14)
+        edit_btn = QPushButton("Take & edit")
+        edit_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        edit_btn.setMinimumWidth(180)
+        edit_btn.clicked.connect(lambda: self._app.take_screenshot(edit=True))
+        edit_hero_row.addWidget(edit_btn, 1)
+        edit_hint_row = QHBoxLayout()
+        edit_hint_row.setSpacing(6)
+        or_lbl2 = QLabel("or press")
+        or_lbl2.setObjectName("muted")
+        edit_hint_row.addWidget(or_lbl2)
+        self._edit_kbd_lbl = QLabel()
+        self._edit_kbd_lbl.setObjectName("kbd")
+        edit_hint_row.addWidget(self._edit_kbd_lbl)
+        edit_hint_row.addStretch()
+        edit_hero_row.addLayout(edit_hint_row)
+        hero_lay.addLayout(edit_hero_row)
         root.addWidget(hero)
 
-        # Hotkey
+        # Hotkeys
         hk_card, hk = self._card(
-            "Hotkey",
-            "Click the field and press the shortcut you want.",
+            "Hotkeys",
+            "Click a field and press the shortcut you want.",
         )
+        current_shortcut = self._config["shortcut"] or DEFAULT_SHORTCUT
+        current_edit_shortcut = self._config["edit_shortcut"] or DEFAULT_EDIT_SHORTCUT
+        if self._binds:
+            # The compositor config is the source of truth: it survives reinstalls.
+            found_map = self._binds.find_all()
+            if found_map["screenshot"]:
+                current_shortcut = found_map["screenshot"]
+                self._config["shortcut"] = found_map["screenshot"]
+            if found_map["edit"]:
+                current_edit_shortcut = found_map["edit"]
+                self._config["edit_shortcut"] = found_map["edit"]
+
+        hk_lbl = QLabel("Quick copy")
+        hk_lbl.setObjectName("muted")
+        hk.addWidget(hk_lbl)
         hk_row = QHBoxLayout()
         hk_row.setSpacing(8)
         self._shortcut_edit = QKeySequenceEdit(self)
         if hasattr(self._shortcut_edit, "setMaximumSequenceLength"):
             self._shortcut_edit.setMaximumSequenceLength(1)
-        current_shortcut = self._config["shortcut"] or DEFAULT_SHORTCUT
-        if self._binds:
-            # The compositor config is the source of truth: it survives reinstalls.
-            found = self._binds.find()
-            if found:
-                current_shortcut = found
-                self._config["shortcut"] = found
         self._shortcut_edit.setKeySequence(QKeySequence(current_shortcut))
         self._shortcut_edit.setMinimumHeight(36)
         self._shortcut_edit.keySequenceChanged.connect(lambda _seq: self._refresh_shortcut_views())
@@ -1552,6 +2201,26 @@ class SettingsWindow(QWidget):
         self._reset_btn.clicked.connect(self._reset_shortcut)
         hk_row.addWidget(self._reset_btn)
         hk.addLayout(hk_row)
+
+        ehk_lbl = QLabel("Capture & edit (blur, draw, highlight)")
+        ehk_lbl.setObjectName("muted")
+        hk.addWidget(ehk_lbl)
+        ehk_row = QHBoxLayout()
+        ehk_row.setSpacing(8)
+        self._edit_shortcut_edit = QKeySequenceEdit(self)
+        if hasattr(self._edit_shortcut_edit, "setMaximumSequenceLength"):
+            self._edit_shortcut_edit.setMaximumSequenceLength(1)
+        self._edit_shortcut_edit.setKeySequence(QKeySequence(current_edit_shortcut))
+        self._edit_shortcut_edit.setMinimumHeight(36)
+        self._edit_shortcut_edit.keySequenceChanged.connect(lambda _seq: self._refresh_shortcut_views())
+        self._edit_shortcut_edit.editingFinished.connect(self._commit_shortcut)
+        ehk_row.addWidget(self._edit_shortcut_edit, 1)
+        self._edit_reset_btn = QPushButton("Reset")
+        self._edit_reset_btn.setMinimumHeight(36)
+        self._edit_reset_btn.clicked.connect(self._reset_edit_shortcut)
+        ehk_row.addWidget(self._edit_reset_btn)
+        hk.addLayout(ehk_row)
+
         self._status_lbl = QLabel()
         self._status_lbl.setObjectName("status")
         self._status_lbl.setWordWrap(True)
@@ -1685,47 +2354,55 @@ class SettingsWindow(QWidget):
 
     def _refresh_shortcut_views(self):
         seq = self._shortcut_edit.keySequence()
-        native = seq.toString(QKeySequence.SequenceFormat.NativeText) or "Print"
+        native = seq.toString(QKeySequence.SequenceFormat.NativeText) or DEFAULT_SHORTCUT
         self._kbd_lbl.setText(native)
+        eseq = self._edit_shortcut_edit.keySequence()
+        enative = eseq.toString(QKeySequence.SequenceFormat.NativeText) or DEFAULT_EDIT_SHORTCUT
+        self._edit_kbd_lbl.setText(enative)
         text, snippet = self._shortcut_hint()
         self._hint_lbl.setText(text)
         self._snippet.setVisible(bool(snippet))
         self._snippet.setText(snippet or "")
 
     def _get_command_text(self):
-        return "linscreen --screenshot"
+        return f"{SCREENSHOT_CMD}\n{EDIT_SCREENSHOT_CMD}"
 
     def _open_screenshots_folder(self):
         SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(SCREENSHOTS_DIR)))
 
     def _commit_shortcut(self):
-        sequence = self._shortcut_edit.keySequence()
-        seq_str = sequence.toString(QKeySequence.SequenceFormat.PortableText)
-        if not seq_str:
+        seq_str = self._shortcut_edit.keySequence().toString(QKeySequence.SequenceFormat.PortableText)
+        edit_seq_str = self._edit_shortcut_edit.keySequence().toString(QKeySequence.SequenceFormat.PortableText)
+        if not seq_str or not edit_seq_str:
             return
         self._config["shortcut"] = seq_str
+        self._config["edit_shortcut"] = edit_seq_str
         self._refresh_shortcut_views()
         if self._binds:
-            ok, message = self._binds.apply(seq_str)
+            ok, message = self._binds.apply(seq_str, edit_seq_str)
             self._set_status(f"✓ {message}" if ok else message, "ok" if ok else "error")
             self._bind_btn.setVisible(not ok)
         else:
-            self._set_status("✓ Saved. Update the system binding as shown below.", "info")
+            self._set_status("✓ Saved. Update the system bindings as shown below.", "info")
 
     def _update_bind_status(self):
         if not self._binds:
-            self._set_status("The shortcut is filled into the hint below. Bind it in your system settings.", "")
+            self._set_status("The shortcuts are filled into the hint below. Bind them in your system settings.", "")
             return
-        found = self._binds.find()
-        current = QKeySequence(self._config["shortcut"] or DEFAULT_SHORTCUT)
-        bound = bool(found) and QKeySequence(found) == current
+        found = self._binds.find_all()
+        cur_shot = QKeySequence(self._config["shortcut"] or DEFAULT_SHORTCUT)
+        cur_edit = QKeySequence(self._config["edit_shortcut"] or DEFAULT_EDIT_SHORTCUT)
+        bound = (
+            bool(found["screenshot"]) and QKeySequence(found["screenshot"]) == cur_shot
+            and bool(found["edit"]) and QKeySequence(found["edit"]) == cur_edit
+        )
         if bound:
             self._set_status(f"✓ Bound in {self._binds.display_path}", "ok")
         else:
             self._set_status(
-                f"The bind is not in {self._binds.display_path} yet. "
-                "Press \"Write to config\" or choose a shortcut.",
+                f"The binds are not up to date in {self._binds.display_path} yet. "
+                "Press \"Write to config\" or choose shortcuts.",
                 "info",
             )
         self._bind_btn.setVisible(not bound)
@@ -1734,51 +2411,61 @@ class SettingsWindow(QWidget):
         self._shortcut_edit.setKeySequence(QKeySequence(DEFAULT_SHORTCUT))
         self._commit_shortcut()
 
+    def _reset_edit_shortcut(self):
+        self._edit_shortcut_edit.setKeySequence(QKeySequence(DEFAULT_EDIT_SHORTCUT))
+        self._commit_shortcut()
+
     def _shortcut_hint(self):
         """Return (instructions, config snippet or None) for the current desktop."""
-        key_seq = self._shortcut_edit.keySequence()
-        port_key = key_seq.toString(QKeySequence.SequenceFormat.PortableText) or "Print"
-        nat_key = key_seq.toString(QKeySequence.SequenceFormat.NativeText) or port_key
+        port_key = self._shortcut_edit.keySequence().toString(QKeySequence.SequenceFormat.PortableText) or DEFAULT_SHORTCUT
+        edit_port_key = self._edit_shortcut_edit.keySequence().toString(QKeySequence.SequenceFormat.PortableText) or DEFAULT_EDIT_SHORTCUT
+        nat_key = self._shortcut_edit.keySequence().toString(QKeySequence.SequenceFormat.NativeText) or port_key
+        edit_nat_key = self._edit_shortcut_edit.keySequence().toString(QKeySequence.SequenceFormat.NativeText) or edit_port_key
         mods, key = _shortcut_parts(port_key)
-        cmd = "linscreen --screenshot"
+        emods, ekey = _shortcut_parts(edit_port_key)
         if self._binds:
             return (
-                f"LinScreen writes the bind into {self._binds.display_path} "
-                "and updates it when the shortcut changes. The config will contain:",
-                self._binds.snippet(port_key),
+                f"LinScreen writes both binds into {self._binds.display_path} "
+                "and updates them when shortcuts change. The config will contain:",
+                self._binds.snippet(port_key, edit_port_key),
             )
         if is_hyprland():
-            hypr_mods = " ".join({"Meta": "SUPER"}.get(m, m.upper()) for m in mods)
+            hm1 = " ".join({"Meta": "SUPER"}.get(m, m.upper()) for m in mods)
+            hm2 = " ".join({"Meta": "SUPER"}.get(m, m.upper()) for m in emods)
             return (
-                "Add this line to ~/.config/hypr/hyprland.conf (or bindings.conf on Omarchy):",
-                f"bind = {hypr_mods}, {key}, exec, {cmd}",
+                "Add these lines to ~/.config/hypr/hyprland.conf (or bindings.conf on Omarchy):",
+                f"bind = {hm1}, {key}, exec, {SCREENSHOT_CMD}\nbind = {hm2}, {ekey}, exec, {EDIT_SCREENSHOT_CMD}",
             )
         if is_niri():
-            niri_mods = [{"Meta": "Super"}.get(m, m) for m in mods]
+            nm1 = [{"Meta": "Super"}.get(m, m) for m in mods]
+            nm2 = [{"Meta": "Super"}.get(m, m) for m in emods]
             return (
-                "Add this to the binds block of ~/.config/niri/config.kdl:",
-                f'{"+".join(niri_mods + [key])} {{ spawn "linscreen" "--screenshot"; }}',
+                "Add these to the binds block of ~/.config/niri/config.kdl:",
+                f'{"+".join(nm1 + [key])} {{ spawn "linscreen" "--screenshot"; }}\n'
+                f'{"+".join(nm2 + [ekey])} {{ spawn "linscreen" "--edit-screenshot"; }}',
             )
         if is_sway():
-            sway_mods = [{"Meta": "Mod4", "Alt": "Mod1", "Ctrl": "Control"}.get(m, m) for m in mods]
+            sm1 = [{"Meta": "Mod4", "Alt": "Mod1", "Ctrl": "Control"}.get(m, m) for m in mods]
+            sm2 = [{"Meta": "Mod4", "Alt": "Mod1", "Ctrl": "Control"}.get(m, m) for m in emods]
             return (
-                "Add this line to ~/.config/sway/config (for i3: ~/.config/i3/config):",
-                f"bindsym {'+'.join(sway_mods + [key])} exec {cmd}",
+                "Add these lines to ~/.config/sway/config (for i3: ~/.config/i3/config):",
+                f"bindsym {'+'.join(sm1 + [key])} exec {SCREENSHOT_CMD}\n"
+                f"bindsym {'+'.join(sm2 + [ekey])} exec {EDIT_SCREENSHOT_CMD}",
             )
         if is_kde():
             return (
                 f"System Settings → Shortcuts → Add New → Command. "
-                f"Assign {nat_key} to the command below.",
+                f"Assign {nat_key} and {edit_nat_key} to the commands below.",
                 None,
             )
         if is_gnome():
             return (
                 f"Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts (+). "
-                f"Name: LinScreen, shortcut: {nat_key}, command below.",
+                f"Assign {nat_key} and {edit_nat_key} to the commands below.",
                 None,
             )
         return (
-            f"Assign {nat_key} to the command below in your system's keyboard shortcut settings.",
+            f"Assign {nat_key} and {edit_nat_key} to the commands below in your system's keyboard shortcut settings.",
             None,
         )
 
@@ -1828,12 +2515,14 @@ class CaptureWorker(QObject):
 
 
 class LinScreenApp(QApplication):
-    def __init__(self, argv, *, show_settings_on_start=False, take_screenshot_on_start=False):
+    def __init__(self, argv, *, show_settings_on_start=False, take_screenshot_on_start=False, edit_screenshot_on_start=False):
         super().__init__(argv)
         self.setQuitOnLastWindowClosed(False)
         self.setApplicationName("LinScreen")
         self.config   = Config()
         self._overlays = []
+        self._editor = None
+        self._pending_edit = False
         self._capture_thread = None
         self._capture_worker = None
         self._capture_proc = None
@@ -1845,7 +2534,9 @@ class LinScreenApp(QApplication):
         self._settings = SettingsWindow(self)
         if show_settings_on_start or not QSystemTrayIcon.isSystemTrayAvailable():
             self._show_settings()
-        if take_screenshot_on_start:
+        if edit_screenshot_on_start:
+            QTimer.singleShot(0, lambda: self.take_screenshot(edit=True))
+        elif take_screenshot_on_start:
             QTimer.singleShot(0, self.take_screenshot)
 
     def _setup_ipc(self):
@@ -1861,7 +2552,9 @@ class LinScreenApp(QApplication):
         msg = bytes(conn.readAll()).decode(errors="ignore").strip()
         conn.disconnectFromServer()
         if msg == "screenshot":
-            self.take_screenshot()
+            self.take_screenshot(edit=False)
+        elif msg == "edit-screenshot":
+            self.take_screenshot(edit=True)
         elif msg == "show-settings":
             self._show_settings()
         elif msg == "quit":
@@ -1871,7 +2564,8 @@ class LinScreenApp(QApplication):
         self._tray = QSystemTrayIcon(self._make_icon(), self)
         m = QMenu()
         m.addAction("Settings", self._show_settings)
-        m.addAction("Take screenshot", self.take_screenshot)
+        m.addAction("Take screenshot", lambda: self.take_screenshot(edit=False))
+        m.addAction("Take & edit screenshot", lambda: self.take_screenshot(edit=True))
         m.addSeparator(); m.addAction("Quit", self.quit_app)
         self._tray.setContextMenu(m)
         self._tray.activated.connect(lambda r: r == QSystemTrayIcon.ActivationReason.Trigger and self._show_settings())
@@ -1930,10 +2624,15 @@ class LinScreenApp(QApplication):
     def _show_settings(self):
         self._settings.show(); self._settings.raise_(); self._settings.activateWindow()
 
-    def take_screenshot(self):
+    def take_screenshot(self, edit=False):
         if self._capture_thread is not None or self._capture_proc is not None:
             self._cancel_capture()
             return
+        if self._editor is not None:
+            try: self._editor.close()
+            except Exception: pass
+            self._editor = None
+        self._pending_edit = bool(edit)
         self._settings.hide()
         QTimer.singleShot(50, self._start_native_capture)
 
@@ -2028,7 +2727,7 @@ class LinScreenApp(QApplication):
             try: os.unlink(path)
             except OSError: pass
             if not image.isNull() and image.width() > 0:
-                self._save(image)
+                self._handle_captured(image)
                 return
             self._show_capture_error("grim: command succeeded but no screenshot was created", None)
             return
@@ -2074,7 +2773,7 @@ class LinScreenApp(QApplication):
         if native_cancelled:
             return
         if native_shot:
-            self._save(native_shot)
+            self._handle_captured(native_shot)
             return
 
         if is_wayland() and (is_hyprland() or is_niri()):
@@ -2090,7 +2789,7 @@ class LinScreenApp(QApplication):
         self._overlays = []
         for screen in QGuiApplication.screens():
             overlay = ScreenshotOverlay(shot, geom, screen)
-            overlay.captured.connect(self._save)
+            overlay.captured.connect(self._handle_captured)
             overlay.cancelled.connect(self._close_overlays)
             # Use only showFullScreen for snappier appearance
             overlay.showFullScreen()
@@ -2135,6 +2834,26 @@ class LinScreenApp(QApplication):
             try: o.close()
             except: pass
         self._overlays = []
+
+    def _handle_captured(self, shot):
+        px = _to_pixmap(shot)
+        self._close_overlays()
+        if not self._pending_edit:
+            self._save(px)
+            return
+        self._pending_edit = False
+        editor = ScreenshotEditor(px)
+        editor.finished.connect(self._on_editor_finished)
+        editor.cancelled.connect(self._on_editor_cancelled)
+        self._editor = editor
+        editor.showFullScreen()
+
+    def _on_editor_finished(self, px):
+        self._editor = None
+        self._save(px)
+
+    def _on_editor_cancelled(self):
+        self._editor = None
 
     def _save(self, px):
         px = _to_pixmap(px)
@@ -2216,13 +2935,14 @@ def _send_ipc_message(message):
 
 def main():
     screenshot_mode = "--screenshot" in sys.argv
+    edit_screenshot_mode = "--edit-screenshot" in sys.argv
     quit_mode = "--quit" in sys.argv
     replace_mode = "--replace" in sys.argv
     if replace_mode:
         _stop_locked_instance()
         try: QLocalServer.removeServer(SOCKET_NAME)
         except Exception: pass
-    ipc_message = "screenshot" if screenshot_mode else "show-settings"
+    ipc_message = "edit-screenshot" if edit_screenshot_mode else ("screenshot" if screenshot_mode else "show-settings")
     if quit_mode:
         ipc_message = "quit"
     if not _acquire_instance_lock():
@@ -2238,6 +2958,7 @@ def main():
         sys.argv,
         show_settings_on_start=False,
         take_screenshot_on_start=screenshot_mode,
+        edit_screenshot_on_start=edit_screenshot_mode,
     )
     sys.exit(app.exec())
 

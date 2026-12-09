@@ -9,8 +9,12 @@ Categories=Graphics;Utility;
 Keywords=screenshot;screen;capture;
 StartupNotify=false
 NoDisplay=false
-Actions=Screenshot;
+Actions=Screenshot;EditScreenshot;
 
 [Desktop Action Screenshot]
 Name=Take Screenshot
 Exec=/usr/bin/linscreen --screenshot
+
+[Desktop Action EditScreenshot]
+Name=Take & Edit Screenshot
+Exec=/usr/bin/linscreen --edit-screenshot

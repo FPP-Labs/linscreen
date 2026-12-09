@@ -185,6 +185,107 @@ class BindingsTest(unittest.TestCase):
         self.cfg("niri/config.kdl", 'binds { Mod+T { spawn "alacritty"; } }\n')
         self.assertFalse(b.apply("Meta+Shift+S")[0])
 
+    def test_dual_shortcuts_written_and_found(self):
+        for cls, rel, expected_edit in (
+            (self.ls._HyprLuaBackend, "hypr/bindings.lua", 'linscreen --edit-screenshot'),
+            (self.ls._HyprConfBackend, "hypr/hyprland.conf", 'exec, linscreen --edit-screenshot'),
+            (self.ls._SwayBackend, "sway/config", 'exec linscreen --edit-screenshot'),
+            (self.ls._NiriBackend, "niri/config.kdl", 'spawn "linscreen" "--edit-screenshot"'),
+        ):
+            path = self.cfg(rel, 'binds {\n  Mod+T { spawn "alacritty"; }\n}\n' if "niri" in rel else "")
+            b = cls(path)
+            self.assertFalse(b.apply("Print", "Print")[0])
+            ok, msg = b.apply("Print", "Ctrl+Print")
+            self.assertTrue(ok, msg)
+            text = path.read_text()
+            self.assertIn(expected_edit, text)
+            found = b.find_all()
+            self.assertTrue(self.same_keys(found["screenshot"], "Print"))
+            self.assertTrue(self.same_keys(found["edit"], "Ctrl+Print"))
+
+
+class EditorTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ls = load_app()
+        from PyQt6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def _sample_pixmap(self):
+        from PyQt6.QtGui import QPixmap, QPainter, QColor
+        px = QPixmap(200, 120)
+        px.fill(QColor("#1e293b"))
+        p = QPainter(px)
+        p.fillRect(20, 20, 80, 40, QColor("#38bdf8"))
+        p.fillRect(100, 20, 80, 40, QColor("#f43f5e"))
+        p.fillRect(90, 20, 4, 40, QColor("#ffffff"))
+        p.end()
+        return px
+
+    def test_blur_modes_modify_region_and_undo_restores(self):
+        from PyQt6.QtCore import QRect
+        from PyQt6.QtGui import QColor
+        px = self._sample_pixmap()
+        base = px.toImage()
+        rect = QRect(40, 20, 120, 40)
+
+        for mode in ("gaussian", "pixel", "blackout"):
+            edited = self.ls._apply_blur_region(base, rect, mode, 14)
+            changed = any(
+                edited.pixelColor(x, 40) != base.pixelColor(x, 40)
+                for x in range(88, 102)
+            )
+            self.assertTrue(changed, mode)
+            # Outside region stays intact
+            self.assertEqual(edited.pixelColor(5, 5), base.pixelColor(5, 5), mode)
+            if mode == "blackout":
+                self.assertEqual(edited.pixelColor(100, 40), QColor(8, 10, 14))
+
+    def test_editor_tools_undo_and_finish(self):
+        from PyQt6.QtCore import Qt, QPointF
+        from PyQt6.QtGui import QColor
+        px = self._sample_pixmap()
+        ed = self.ls.ScreenshotEditor(px)
+        ed.resize(600, 400)
+        ed.show()
+        self.app.processEvents()
+
+        # Draw a pen stroke inside canvas rect
+        cr = ed._canvas_rect()
+        ed._set_tool("pen")
+        ed._start_pt = QPointF(20, 20)
+        ed._end_pt = QPointF(160, 80)
+        ed._path = self.ls.QPainterPath(ed._start_pt)
+        ed._path.lineTo(ed._end_pt)
+        ed._image = ed._build_preview()
+        ed._history.append(ed._image.copy())
+        self.assertEqual(len(ed._history), 2)
+        self.assertNotEqual(ed._image.pixelColor(20, 20), px.toImage().pixelColor(20, 20))
+
+        # Highlight & arrow & rect
+        for tool in ("highlight", "rect", "arrow"):
+            ed._set_tool(tool)
+            ed._start_pt = QPointF(30, 30)
+            ed._end_pt = QPointF(140, 90)
+            if tool == "highlight":
+                ed._path = self.ls.QPainterPath(ed._start_pt)
+                ed._path.lineTo(ed._end_pt)
+            else:
+                ed._path = None
+            ed._image = ed._build_preview()
+            ed._history.append(ed._image.copy())
+
+        self.assertEqual(len(ed._history), 5)
+        ed._undo()
+        self.assertEqual(len(ed._history), 4)
+
+        results = []
+        ed.finished.connect(results.append)
+        ed._finish()
+        self.app.processEvents()
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].size(), px.size())
+
 
 if __name__ == "__main__":
     unittest.main()
