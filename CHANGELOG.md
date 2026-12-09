@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.0
+
+### Full-screen minimalist editor
+- Added a second capture workflow (`linscreen --edit-screenshot`), tray action (**Take & edit screenshot**), and hero button (**Take & edit**) that opens a full-screen editor after area selection.
+- Added redaction / blur modes:
+  - **Blur**: smooth Gaussian blur (`QGraphicsBlurEffect` with edge padding);
+  - **Pixels**: crisp mosaic pixelation;
+  - **Block**: solid dark blackout.
+- Added annotation tools: freehand **Draw (`P`)**, translucent **Highlight (`H`)**, **Frame (`R`)**, and **Arrow (`A`)**.
+- Single compact floating bottom dock with 5-color swatch (`1`–`5`), `Ctrl+Z` undo stack, `Esc` cancel, `Enter` **Done** (copies to clipboard and saves), and mouse-wheel adjustment for blur strength and stroke thickness.
+
+### Dual hotkeys & bindings
+- Added a second configurable hotkey (**Capture & edit**, defaulting to `Ctrl+Print`) in `SettingsWindow` and `Config`.
+- Updated all compositor config backends (Hyprland Lua/conf, Sway, i3, Niri) to manage and adopt both `--screenshot` and `--edit-screenshot` binds safely.
+- Added `[Desktop Action EditScreenshot]` to `linscreen.desktop`.
+
 ## 1.0.0
 
 First public release.

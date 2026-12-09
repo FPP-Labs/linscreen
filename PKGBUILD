@@ -1,6 +1,6 @@
 # Maintainer: FPP <fpphub@proton.me>
 pkgname=linscreen
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="Area screenshot tool for Linux (Wayland and X11) with tray, hotkey and automatic compositor bindings"
 arch=('any')

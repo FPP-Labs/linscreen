@@ -32,7 +32,7 @@ CONFIG_DIR  = Path.home() / ".config" / "linscreen"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 LOCK_FILE   = CONFIG_DIR / "instance.lock"
 SOCKET_NAME = "com.fpplabs.linscreen.ipc"
-APP_VERSION  = "1.0.0"
+APP_VERSION  = "1.1.0"
 APP_URL      = "https://github.com/FPP-Labs/linscreen"
 
 DEFAULT_SHORTCUT = "Print"

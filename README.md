@@ -30,8 +30,10 @@ it also writes the hotkey into your compositor config for you.
 
 - **Works across desktops.** Hyprland (including Omarchy), Sway, i3, Niri, KDE Plasma, GNOME and X11. LinScreen finds a capture backend that works and falls back automatically.
 - **Clipboard and file.** Every shot is copied to the clipboard (`wl-copy` on Wayland) and saved to `~/Pictures/LinScreen/`.
-- **Hotkeys without editing configs.** Choose a shortcut in the settings window and LinScreen writes the bind into your compositor config, reloads it, and finds it again after a reinstall.
-- **Quiet tray app.** Running `linscreen` again opens the settings of the running instance, and `linscreen --screenshot` takes a shot.
+- **Two hotkeys: quick copy or capture & edit.** Use the main shortcut (`linscreen --screenshot`) to copy straight to the clipboard, or the second shortcut (`linscreen --edit-screenshot`) to open the minimalist full-screen editor.
+- **Minimalist full-screen editor.** Censor sensitive data with smooth Gaussian blur, pixelation mosaic, or solid blackout; draw freehand, highlight with a translucent marker, and point with frames or arrows. Mouse wheel adjusts blur strength or stroke size; `Ctrl+Z` undoes, `Enter` copies to the clipboard and saves.
+- **Hotkeys without editing configs.** Choose both shortcuts in the settings window and LinScreen writes the binds into your compositor config, reloads it, and finds them again after a reinstall.
+- **Quiet tray app.** Running `linscreen` again opens the settings of the running instance, `linscreen --screenshot` takes a quick shot, and `linscreen --edit-screenshot` opens the editor after capture.
 - **Modern, adaptive UI.** The settings window follows your system's light or dark palette and reflows when the window is narrow.
 
 ## Screenshots
@@ -46,10 +48,10 @@ it also writes the hotkey into your compositor config for you.
 
 ### Arch Linux: prebuilt package
 
-Download `linscreen-1.0.0-1-any.pkg.tar.zst` from [Releases](https://github.com/FPP-Labs/linscreen/releases) and install it:
+Download `linscreen-1.1.0-1-any.pkg.tar.zst` from [Releases](https://github.com/FPP-Labs/linscreen/releases) and install it:
 
 ```bash
-sudo pacman -U linscreen-1.0.0-1-any.pkg.tar.zst
+sudo pacman -U linscreen-1.1.0-1-any.pkg.tar.zst
 ```
 
 Then install the capture tools for your desktop (see [Dependencies](#dependencies)). For Hyprland, Sway and Niri:
@@ -73,20 +75,20 @@ After changing the sources, rebuild with `makepkg -sif`. Without `-f`, makepkg r
 
 ### Debian / Ubuntu
 
-Download `linscreen_1.0.0-1_all.deb` from [Releases](https://github.com/FPP-Labs/linscreen/releases):
+Download `linscreen_1.1.0-1_all.deb` from [Releases](https://github.com/FPP-Labs/linscreen/releases):
 
 ```bash
-sudo apt install ./linscreen_1.0.0-1_all.deb
+sudo apt install ./linscreen_1.1.0-1_all.deb
 ```
 
 `apt` pulls in Python and PyQt6 and, by default, the recommended `grim`, `slurp`, `wl-clipboard` and `xdg-desktop-portal`. Requires Debian 12+ or Ubuntu 24.04+ (`python3-pyqt6` is not packaged in Ubuntu 22.04). Tested on Debian 12 and Ubuntu 24.04.
 
 ### Fedora
 
-Download `linscreen-1.0.0-1.noarch.rpm` from [Releases](https://github.com/FPP-Labs/linscreen/releases):
+Download `linscreen-1.1.0-1.noarch.rpm` from [Releases](https://github.com/FPP-Labs/linscreen/releases):
 
 ```bash
-sudo dnf install ./linscreen-1.0.0-1.noarch.rpm
+sudo dnf install ./linscreen-1.1.0-1.noarch.rpm
 ```
 
 Weak dependencies (`grim`, `slurp`, `wl-clipboard`, `xdg-desktop-portal`) are installed by default. Tested on Fedora 41.
@@ -107,8 +109,24 @@ You can also run `python linscreen.py` straight from the repository. Shots are t
 ## Quick start
 
 1. Start **LinScreen** from the application menu or with `linscreen`. An icon appears in the tray.
-2. Open the settings from the tray icon and choose a hotkey. On Hyprland, Sway, i3 and Niri the bind is written for you. On KDE and GNOME, add it in the system settings (see below).
-3. Press the hotkey and select an area. The shot is in your clipboard and in `~/Pictures/LinScreen/`.
+2. Open the settings from the tray icon and choose your shortcuts (**Quick copy** and **Capture & edit**). On Hyprland, Sway, i3 and Niri both binds are written for you. On KDE and GNOME, add them in the system settings (see below).
+3. Press the quick-copy hotkey to select an area and send it straight to the clipboard and `~/Pictures/LinScreen/`, or use the capture & edit hotkey to censor/annotate first.
+
+### Full-screen editor
+
+When triggered via the second shortcut (`linscreen --edit-screenshot`) or **Take & edit** in the tray/settings, LinScreen opens a full-screen minimalist editor after area selection with a single compact floating dock at the bottom:
+
+| Tool / Shortcut | What it does |
+|---|---|
+| **Blur / Redact (`B`)** | Censor an area using **Blur** (Gaussian), **Pixels** (mosaic), or **Block** (solid blackout) |
+| **Draw (`P`)** | Freehand pen |
+| **Highlight (`H`)** | Semi-transparent marker |
+| **Frame (`R`)** | Rectangle outline |
+| **Arrow (`A`)** | Vector arrow |
+| **Color (`1`–`5` or click swatch)** | Cycle between red, yellow, blue, green and white |
+| **Mouse wheel** | Adjust blur strength (`4`–`36`) or stroke thickness (`2`–`20 px`) |
+| **Undo (`Ctrl+Z`)** | Revert the last edit |
+| **Done (`Enter`) / Cancel (`Esc`)** | Copy the edited image to the clipboard & save to file, or discard |
 
 ### Hotkeys
 
@@ -124,7 +142,7 @@ On Wayland an application cannot grab global keys itself, because the compositor
 How it behaves:
 
 - **Changing the shortcut** in the settings adds or updates the bind and reloads the compositor. Hyprland, Sway and i3 reload through their own commands; Niri picks up the file change by itself.
-- **Marked block.** LinScreen keeps its lines between `LinScreen: begin` and `LinScreen: end`. A `linscreen --screenshot` bind you wrote by hand is found and taken over.
+- **Marked block.** LinScreen keeps its lines between `LinScreen: begin` and `LinScreen: end`. Hand-written `linscreen --screenshot` and `linscreen --edit-screenshot` binds are found and taken over.
 - **Survives reinstalls.** The shortcut is read back from the compositor config, so it is still there after a reinstall or after LinScreen's own settings are deleted.
 - **Nothing happens without you.** If no bind exists yet, the window offers a **"Write to config"** button. LinScreen never edits the file on its own.
 - **Safety:**
@@ -140,9 +158,9 @@ On other desktops, bind the command yourself:
 
 | Desktop | Where |
 |---|---|
-| **KDE Plasma** | System Settings → Shortcuts → Add New → Command `linscreen --screenshot` |
+| **KDE Plasma** | System Settings → Shortcuts → Add New → Command `linscreen --screenshot` / `linscreen --edit-screenshot` |
 | **GNOME** | Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts (+) |
-| **Other X11 window managers** | your WM's key binding config, command `linscreen --screenshot` |
+| **Other X11 window managers** | your WM's key binding config, commands `linscreen --screenshot` and `linscreen --edit-screenshot` |
 
 ### Command line
 
@@ -150,6 +168,7 @@ On other desktops, bind the command yourself:
 |---|---|
 | `linscreen` | Starts the tray app, or opens the settings if it is already running |
 | `linscreen --screenshot` | Selects an area and captures it. Calling it again during selection cancels |
+| `linscreen --edit-screenshot` | Selects an area and opens the full-screen editor before copying & saving |
 | `linscreen --quit` | Stops the running instance |
 | `linscreen --replace` | Restarts a stuck instance |
 
