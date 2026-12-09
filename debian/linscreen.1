@@ -1,0 +1,39 @@
+.TH LINSCREEN 1 "December 2026" "linscreen 1.1.0" "User Commands"
+.SH NAME
+linscreen \- area screenshot tool with built-in editor for Wayland and X11
+.SH SYNOPSIS
+.B linscreen
+[\fIOPTION\fR]
+.SH DESCRIPTION
+.B linscreen
+sits in the system tray, captures area screenshots on a hotkey, copies them
+to the clipboard, and saves them to \fI~/Pictures/LinScreen/\fR.
+.PP
+It also automatically writes key bindings into Hyprland, Sway, i3, and Niri
+configuration files and includes a minimalist full-screen editor supporting
+blur, pixelation, blackout, drawing, highlighting, frames, and arrows.
+.SH OPTIONS
+.TP
+.B \-\-screenshot
+Select an area and capture it directly to the clipboard and file. Calling it
+again during selection cancels the active capture.
+.TP
+.B \-\-edit\-screenshot
+Select an area and open the full-screen editor before copying and saving.
+.TP
+.B \-\-quit
+Stop the running LinScreen instance.
+.TP
+.B \-\-replace
+Restart an unresponsive or running LinScreen instance.
+.SH FILES
+.TP
+.I ~/.config/linscreen/config.json
+User configuration (hotkeys and autostart).
+.TP
+.I ~/Pictures/LinScreen/
+Default output directory for saved PNG screenshots.
+.SH SEE ALSO
+.BR grim (1),
+.BR slurp (1),
+.BR wl-copy (1)

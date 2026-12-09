@@ -1,0 +1,16 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests -v
+endif
+
+override_dh_auto_install:
+	install -D -m 0755 linscreen.py debian/linscreen/usr/bin/linscreen
+	sed -i '1s|^#!/usr/bin/env python3$$|#!/usr/bin/python3|' debian/linscreen/usr/bin/linscreen
+	install -D -m 0644 linscreen.desktop debian/linscreen/usr/share/applications/linscreen.desktop
+	desktop-file-validate debian/linscreen/usr/share/applications/linscreen.desktop
+	install -D -m 0644 linscreen.png debian/linscreen/usr/share/icons/hicolor/256x256/apps/linscreen.png

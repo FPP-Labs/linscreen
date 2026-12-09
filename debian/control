@@ -1,0 +1,39 @@
+Source: linscreen
+Section: graphics
+Priority: optional
+Maintainer: Fodor M <fpp@fpplab.space>
+Build-Depends:
+ debhelper-compat (= 13),
+ desktop-file-utils,
+ python3:any,
+ python3-pyqt6,
+Standards-Version: 4.7.0
+Homepage: https://github.com/FPP-Labs/linscreen
+Vcs-Browser: https://github.com/FPP-Labs/linscreen
+Vcs-Git: https://github.com/FPP-Labs/linscreen.git
+Rules-Requires-Root: no
+
+Package: linscreen
+Architecture: all
+Depends:
+ python3 (>= 3.10),
+ python3-pyqt6,
+ ${misc:Depends},
+Recommends:
+ grim,
+ slurp,
+ wl-clipboard,
+ xdg-desktop-portal,
+Suggests:
+ gnome-screenshot,
+ kde-spectacle,
+ maim,
+ scrot,
+Description: area screenshot tool with built-in editor for Wayland and X11
+ LinScreen sits in the system tray, captures area screenshots on a hotkey,
+ copies them to the clipboard, and saves them to ~/Pictures/LinScreen/.
+ .
+ It includes a minimalist full-screen editor supporting blur, mosaic
+ pixelation, solid blackout, freehand drawing, highlighter marker, frames,
+ and arrows, and automatically writes key bindings into Hyprland, Sway, i3,
+ and Niri configuration files.

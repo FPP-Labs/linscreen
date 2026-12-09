@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+export QT_QPA_PLATFORM=offscreen
+export HOME="${AUTOPKGTEST_TMP:-/tmp}"
+python3 -m unittest discover -s tests -v
