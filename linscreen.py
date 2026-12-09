@@ -1484,9 +1484,13 @@ def _editor_icon(name, color, size=18):
     s = size / 24.0
     p.scale(s, s)
     if name == "blur":
-        p.drawEllipse(QPointF(12, 12), 3.2, 3.2)
-        for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0), (-0.7, -0.7), (0.7, 0.7), (0.7, -0.7), (-0.7, 0.7)):
-            p.drawLine(QPointF(12 + dx * 6.0, 12 + dy * 6.0), QPointF(12 + dx * 8.6, 12 + dy * 8.6))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        for row in range(3):
+            for col in range(3):
+                p.setOpacity(1.0 if (row + col) % 2 == 0 else 0.32)
+                p.drawRoundedRect(QRectF(4.5 + col * 5.4, 4.5 + row * 5.4, 4.2, 4.2), 1.0, 1.0)
+        p.setOpacity(1.0)
     elif name == "pen":
         path = QPainterPath()
         path.moveTo(16.5, 3.5)
