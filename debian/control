@@ -1,7 +1,7 @@
 Source: linscreen
 Section: graphics
 Priority: optional
-Maintainer: Fodor M <fpp@fpplab.space>
+Maintainer: FPP <fpp@fpplab.space>
 Build-Depends:
  debhelper-compat (= 13),
  desktop-file-utils,
