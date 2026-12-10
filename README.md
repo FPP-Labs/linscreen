@@ -73,7 +73,17 @@ makepkg -si
 The package installs `/usr/bin/linscreen`, a desktop entry, the icon and the license.
 After changing the sources, rebuild with `makepkg -sif`. Without `-f`, makepkg reuses the old build.
 
-### Debian / Ubuntu
+### Ubuntu (PPA)
+
+On Ubuntu 24.04 LTS and newer, install LinScreen from the [Launchpad PPA](https://launchpad.net/~fpp-labs/+archive/ubuntu/linscreen) to get automatic updates via `apt`:
+
+```bash
+sudo add-apt-repository ppa:fpp-labs/linscreen
+sudo apt update
+sudo apt install linscreen
+```
+
+### Debian / Ubuntu (`.deb`)
 
 Download `linscreen_1.1.1-1_all.deb` from [Releases](https://github.com/FPP-Labs/linscreen/releases):
 
