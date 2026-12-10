@@ -14,3 +14,4 @@ override_dh_auto_install:
 	install -D -m 0644 linscreen.desktop debian/linscreen/usr/share/applications/linscreen.desktop
 	desktop-file-validate debian/linscreen/usr/share/applications/linscreen.desktop
 	install -D -m 0644 linscreen.png debian/linscreen/usr/share/icons/hicolor/256x256/apps/linscreen.png
+	install -D -m 0644 io.github.fpp_labs.linscreen.metainfo.xml debian/linscreen/usr/share/metainfo/io.github.fpp_labs.linscreen.metainfo.xml

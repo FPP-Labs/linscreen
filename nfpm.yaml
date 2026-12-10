@@ -27,6 +27,10 @@ contents:
     dst: /usr/share/pixmaps/linscreen.png
   - src: ./linscreen.png
     dst: /usr/share/icons/hicolor/256x256/apps/linscreen.png
+  - src: ./io.github.fpp_labs.linscreen.metainfo.xml
+    dst: /usr/share/metainfo/io.github.fpp_labs.linscreen.metainfo.xml
+  - src: ./linscreen.1
+    dst: /usr/share/man/man1/linscreen.1
   - src: ./LICENSE
     dst: /usr/share/licenses/linscreen/LICENSE
     packager: rpm

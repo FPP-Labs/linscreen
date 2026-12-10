@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.fpp_labs.linscreen</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>LinScreen</name>
+  <summary>Area screenshot tool with built-in editor for Wayland and X11</summary>
+
+  <description>
+    <p>
+      LinScreen sits in the system tray, captures area screenshots on a hotkey,
+      copies them to the clipboard, and saves them to ~/Pictures/LinScreen/.
+    </p>
+    <p>
+      It includes a minimalist full-screen editor supporting blur, pixelation,
+      blackout, freehand drawing, highlighter marker, frames, and arrows, and
+      automatically writes key bindings into Hyprland, Sway, i3, and Niri
+      configuration files.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">linscreen.desktop</launchable>
+
+  <url type="homepage">https://github.com/FPP-Labs/linscreen</url>
+  <url type="bugtracker">https://github.com/FPP-Labs/linscreen/issues</url>
+  <url type="vcs-browser">https://github.com/FPP-Labs/linscreen</url>
+
+  <developer id="io.github.fpp_labs">
+    <name>FPP</name>
+  </developer>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Settings window in dark theme</caption>
+      <image>https://raw.githubusercontent.com/FPP-Labs/linscreen/main/assets/settings-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Settings window in light theme</caption>
+      <image>https://raw.githubusercontent.com/FPP-Labs/linscreen/main/assets/settings-light.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="1.1.1" date="2026-12-10">
+      <description>
+        <p>Add AppStream metainfo, manual page, and SPDX license header; refine Fedora packaging.</p>
+      </description>
+    </release>
+    <release version="1.1.0" date="2026-12-09">
+      <description>
+        <p>Add second hotkey (--edit-screenshot) and minimalist full-screen editor with blur, pixelation, blackout, and annotations.</p>
+      </description>
+    </release>
+  </releases>
+</component>

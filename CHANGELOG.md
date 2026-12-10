@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1
+
+### Packaging & Metadata
+- Added AppStream metadata (`io.github.fpp_labs.linscreen.metainfo.xml`) for GNOME Software and KDE Discover.
+- Added manual page (`linscreen.1`).
+- Added `SPDX-License-Identifier: MIT` header to `linscreen.py`.
+- Refined `linscreen.spec` per Fedora Package Review feedback (`%py3_shebang_fix`, AppStream validation in `%check`, removed redundant `python3 >= 3.10`).
+
 ## 1.1.0
 
 ### Full-screen minimalist editor

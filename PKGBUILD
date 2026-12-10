@@ -1,6 +1,6 @@
 # Maintainer: FPP <fpphub@proton.me>
 pkgname=linscreen
-pkgver=1.1.0
+pkgver=1.1.1
 pkgrel=1
 pkgdesc="Area screenshot tool for Linux (Wayland and X11) with tray, hotkey and automatic compositor bindings"
 arch=('any')
@@ -24,9 +24,11 @@ source=(
     "linscreen.py"
     "linscreen.desktop"
     "linscreen.png"
+    "io.github.fpp_labs.linscreen.metainfo.xml"
+    "linscreen.1"
     "LICENSE"
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
     # Main executable
@@ -41,6 +43,12 @@ package() {
         "$pkgdir/usr/share/pixmaps/linscreen.png"
     install -Dm644 "$srcdir/linscreen.png" \
         "$pkgdir/usr/share/icons/hicolor/256x256/apps/linscreen.png"
+
+    # AppStream metadata and manual page
+    install -Dm644 "$srcdir/io.github.fpp_labs.linscreen.metainfo.xml" \
+        "$pkgdir/usr/share/metainfo/io.github.fpp_labs.linscreen.metainfo.xml"
+    install -Dm644 "$srcdir/linscreen.1" \
+        "$pkgdir/usr/share/man/man1/linscreen.1"
 
     # License
     install -Dm644 "$srcdir/LICENSE" \

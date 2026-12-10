@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 import sys, os, json, datetime, math, subprocess, tempfile, time, re, select, shutil, signal, threading, fcntl
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -32,7 +33,7 @@ CONFIG_DIR  = Path.home() / ".config" / "linscreen"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 LOCK_FILE   = CONFIG_DIR / "instance.lock"
 SOCKET_NAME = "com.fpplabs.linscreen.ipc"
-APP_VERSION  = "1.1.0"
+APP_VERSION  = "1.1.1"
 APP_URL      = "https://github.com/FPP-Labs/linscreen"
 
 DEFAULT_SHORTCUT = "Print"

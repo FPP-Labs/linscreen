@@ -48,10 +48,10 @@ it also writes the hotkey into your compositor config for you.
 
 ### Arch Linux: prebuilt package
 
-Download `linscreen-1.1.0-1-any.pkg.tar.zst` from [Releases](https://github.com/FPP-Labs/linscreen/releases) and install it:
+Download `linscreen-1.1.1-1-any.pkg.tar.zst` from [Releases](https://github.com/FPP-Labs/linscreen/releases) and install it:
 
 ```bash
-sudo pacman -U linscreen-1.1.0-1-any.pkg.tar.zst
+sudo pacman -U linscreen-1.1.1-1-any.pkg.tar.zst
 ```
 
 Then install the capture tools for your desktop (see [Dependencies](#dependencies)). For Hyprland, Sway and Niri:
@@ -75,20 +75,20 @@ After changing the sources, rebuild with `makepkg -sif`. Without `-f`, makepkg r
 
 ### Debian / Ubuntu
 
-Download `linscreen_1.1.0-1_all.deb` from [Releases](https://github.com/FPP-Labs/linscreen/releases):
+Download `linscreen_1.1.1-1_all.deb` from [Releases](https://github.com/FPP-Labs/linscreen/releases):
 
 ```bash
-sudo apt install ./linscreen_1.1.0-1_all.deb
+sudo apt install ./linscreen_1.1.1-1_all.deb
 ```
 
 `apt` pulls in Python and PyQt6 and, by default, the recommended `grim`, `slurp`, `wl-clipboard` and `xdg-desktop-portal`. Requires Debian 12+ or Ubuntu 24.04+ (`python3-pyqt6` is not packaged in Ubuntu 22.04). Tested on Debian 12 and Ubuntu 24.04.
 
 ### Fedora
 
-Download `linscreen-1.1.0-1.noarch.rpm` from [Releases](https://github.com/FPP-Labs/linscreen/releases):
+Download `linscreen-1.1.1-1.noarch.rpm` from [Releases](https://github.com/FPP-Labs/linscreen/releases):
 
 ```bash
-sudo dnf install ./linscreen-1.1.0-1.noarch.rpm
+sudo dnf install ./linscreen-1.1.1-1.noarch.rpm
 ```
 
 Weak dependencies (`grim`, `slurp`, `wl-clipboard`, `xdg-desktop-portal`) are installed by default. Tested on Fedora 41.

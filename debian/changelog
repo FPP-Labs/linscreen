@@ -1,3 +1,9 @@
+linscreen (1.1.1-1) unstable; urgency=medium
+
+  * Add AppStream metainfo, manual page, and SPDX license header.
+
+ -- FPP <fpp@fpplab.space>  Thu, 10 Dec 2026 15:55:00 +0300
+
 linscreen (1.1.0-1) unstable; urgency=medium
 
   * Initial release. (Closes: #1156934)
