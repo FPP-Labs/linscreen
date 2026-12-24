@@ -38,9 +38,17 @@ it also writes the hotkey into your compositor config for you.
 
 ## Screenshots
 
+### Linux (PyQt6)
+
 | Dark theme | Light theme |
 |:---:|:---:|
-| <img src="assets/settings-dark.png" width="400" alt="Settings, dark theme"> | <img src="assets/settings-light.png" width="400" alt="Settings, light theme"> |
+| <img src="assets/linux-settings-dark.png" width="400" alt="Linux settings, dark theme"> | <img src="assets/linux-settings-light.png" width="400" alt="Linux settings, light theme"> |
+
+### macOS (SwiftUI)
+
+| Dark theme | Light theme |
+|:---:|:---:|
+| <img src="assets/macos-settings-dark.png" width="400" alt="macOS settings, dark theme"> | <img src="assets/macos-settings-light.png" width="400" alt="macOS settings, light theme"> |
 
 ---
 
