@@ -103,6 +103,24 @@ sudo dnf install ./linscreen-1.1.1-1.noarch.rpm
 
 Weak dependencies (`grim`, `slurp`, `wl-clipboard`, `xdg-desktop-portal`) are installed by default. Tested on Fedora 41.
 
+### macOS (SwiftUI, Apple Silicon)
+
+Download `LinScreen-1.1.1-macOS.dmg` from [Releases](https://github.com/FPP-Labs/linscreen/releases), open it, and drag **LinScreen.app** into **Applications**.
+
+The macOS app is built natively with SwiftUI (menu bar utility, global hotkeys via `⌥⇧S` / `⌥⇧E`, and full-screen blur & annotation editor). Requires macOS 13+.
+
+> Since the build is ad-hoc signed, if Gatekeeper blocks the first launch, allow it in **System Settings → Privacy & Security** or run:
+>
+> ```bash
+> xattr -dr com.apple.quarantine /Applications/LinScreen.app
+> ```
+
+To build from source on macOS:
+
+```bash
+./macos/build-dmg.sh
+```
+
 ### Other distributions
 
 LinScreen is a single Python script. Install Python 3.10+ and PyQt6 from your distribution, plus the capture tools for your desktop, then:
